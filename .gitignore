@@ -1,0 +1,22 @@
+# Python & virtual environments
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Downloaded assets, weights, datasets, and generated outputs
+assets/
+outputs/
+*.pt
+*.pth
+*.onnx
+*.mp4
+*.gif
+*.png
+*.jpg
+
+# OS & temporary files
+.DS_Store
+.tmp/
+*.log
