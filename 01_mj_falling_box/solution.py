@@ -1,4 +1,4 @@
-"""01 参考解：20 行 XML + MjModel / MjData / mj_step + 离屏渲染。"""
+"""01 参考解：20 行 XML + MjModel / MjData / mj_step + 离屏渲染（兼容无卡模式自动画高度曲线）。"""
 
 from __future__ import annotations
 
@@ -8,10 +8,14 @@ import sys
 import time
 from pathlib import Path
 
-# 在无头 Linux 服务器上，必须在 import mujoco 前设置 EGL 后端
+# 在无图形桌面的 Linux 服务器上，按是否有 GPU 自动选择 egl 或 osmesa
 if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("MUJOCO_GL"):
-    os.environ["MUJOCO_GL"] = "egl"
+    _has_gpu = Path("/dev/nvidia0").exists() or Path("/dev/nvidiactl").exists()
+    os.environ["MUJOCO_GL"] = "egl" if _has_gpu else "osmesa"
 
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import mujoco
 import numpy as np
 from PIL import Image
@@ -38,8 +42,17 @@ XML = """
 """
 
 
+def _try_create_renderer(model: mujoco.MjModel) -> mujoco.Renderer | None:
+    """尝试创建 3D 离屏渲染器；在无卡且缺 libosmesa6 时温和降级返回 None。"""
+    try:
+        return mujoco.Renderer(model, height=320, width=400)
+    except Exception as exc:
+        print(f"[提示] 3D 离屏渲染暂不可用（{exc}），将跳过 3D 截图并改为输出高度变化曲线。")
+        return None
+
+
 def run_falling_box(duration_sec: float = 1.5) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
-    """运行方块自由落体仿真，返回 (时间数组, 高度数组, 3 帧关键画面)。"""
+    """运行方块自由落体仿真，返回 (时间数组, 高度数组, 3 帧关键画面或空列表)。"""
     # 1. 编译静态蓝图 (MjModel) 并创建动态状态账本 (MjData)
     model = mujoco.MjModel.from_xml_string(XML)
     data = mujoco.MjData(model)
@@ -53,29 +66,49 @@ def run_falling_box(duration_sec: float = 1.5) -> tuple[np.ndarray, np.ndarray, 
     capture_times = [0.0, 0.35, duration_sec - 0.01]
     next_capture_idx = 0
 
-    with mujoco.Renderer(model, height=320, width=400) as renderer:
+    renderer = _try_create_renderer(model)
+    try:
         while data.time <= duration_sec:
             # 2. 记录当前时间与方块高度 (freejoint 的 qpos 顺序是 x, y, z, qw, qx, qy, qz)
             times.append(float(data.time))
             z_heights.append(float(data.qpos[2]))
 
-            # 在 3 个关键时刻拍下 RGB 照片
-            if next_capture_idx < len(capture_times) and data.time >= capture_times[next_capture_idx]:
+            # 若渲染器可用，在 3 个关键时刻拍下 RGB 照片
+            if renderer is not None and next_capture_idx < len(capture_times) and data.time >= capture_times[next_capture_idx]:
                 renderer.update_scene(data, camera="overview")
                 frames.append(renderer.render().copy())
                 next_capture_idx += 1
 
             # 3. 推进一个物理步长 (默认 0.002 秒)
             mujoco.mj_step(model, data)
+    finally:
+        if renderer is not None:
+            renderer.close()
 
     return np.array(times), np.array(z_heights), frames
 
 
-def save_storyboard(frames: list[np.ndarray], out_path: Path) -> None:
-    """把 3 帧关键画面横向拼成一张连环画保存。"""
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    strip = np.concatenate(frames, axis=1)
-    Image.fromarray(strip).save(out_path)
+def save_outputs(times: np.ndarray, z_heights: np.ndarray, frames: list[np.ndarray], out_dir: Path) -> None:
+    """保存三格连环画（有渲染时）与高度随时间变化曲线（任何模式都能看）。"""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if frames:
+        strip_path = out_dir / "01_falling_box_frames.png"
+        Image.fromarray(np.concatenate(frames, axis=1)).save(strip_path)
+        print(f"三格连环画已保存: {strip_path}")
+
+    plot_path = out_dir / "01_falling_box_height.png"
+    plt.figure(figsize=(7.2, 4.0), dpi=130)
+    plt.plot(times, z_heights, color="#d9534f", linewidth=2.2, label="Box center height z(t)")
+    plt.axhline(0.10, color="gray", linestyle="--", linewidth=1.0, label="Resting height (0.10 m)")
+    plt.xlabel("Time (s)")
+    plt.ylabel("Height z (m)")
+    plt.title("01: Free-Falling Box Height vs Time")
+    plt.grid(True, alpha=0.3)
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig(plot_path)
+    plt.close()
+    print(f"下落高度曲线已保存: {plot_path}")
 
 
 def run_interactive_viewer() -> None:
@@ -106,11 +139,10 @@ def main() -> None:
         return
 
     times, z_heights, frames = run_falling_box()
-    out_path = Path(__file__).resolve().parent.parent / "outputs" / "01_falling_box_frames.png"
-    save_storyboard(frames, out_path)
+    out_dir = Path(__file__).resolve().parent.parent / "outputs"
     print(f"仿真步数: {len(times)} 步 (总时长 {times[-1]:.2f}s)")
     print(f"初始高度: {z_heights[0]:.3f} m -> 落地高度: {z_heights[-1]:.3f} m（方块半高 0.100 m）")
-    print(f"三格连环画已保存: {out_path}")
+    save_outputs(times, z_heights, frames, out_dir)
 
 
 if __name__ == "__main__":

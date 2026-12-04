@@ -7,7 +7,8 @@ import sys
 from pathlib import Path
 
 if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("MUJOCO_GL"):
-    os.environ["MUJOCO_GL"] = "egl"
+    _has_gpu = Path("/dev/nvidia0").exists() or Path("/dev/nvidiactl").exists()
+    os.environ["MUJOCO_GL"] = "egl" if _has_gpu else "osmesa"
 
 import mujoco
 import numpy as np
@@ -34,8 +35,15 @@ XML = """
 """
 
 
+def _try_create_renderer(model: mujoco.MjModel) -> mujoco.Renderer | None:
+    try:
+        return mujoco.Renderer(model, height=320, width=400)
+    except Exception:
+        return None
+
+
 def run_falling_box(duration_sec: float = 1.5) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
-    """运行方块自由落体仿真，返回 (时间数组, 高度数组, 3 帧关键画面)。"""
+    """运行方块自由落体仿真，返回 (时间数组, 高度数组, 3 帧关键画面或空列表)。"""
     # TODO 1: 用 mujoco.MjModel.from_xml_string(XML) 加载模型蓝图
     model = None
 
@@ -53,7 +61,8 @@ def run_falling_box(duration_sec: float = 1.5) -> tuple[np.ndarray, np.ndarray, 
     capture_times = [0.0, 0.35, duration_sec - 0.01]
     next_capture_idx = 0
 
-    with mujoco.Renderer(model, height=320, width=400) as renderer:
+    renderer = _try_create_renderer(model)
+    try:
         while data.time <= duration_sec:
             times.append(float(data.time))
 
@@ -61,7 +70,7 @@ def run_falling_box(duration_sec: float = 1.5) -> tuple[np.ndarray, np.ndarray, 
             z = 0.0
             z_heights.append(z)
 
-            if next_capture_idx < len(capture_times) and data.time >= capture_times[next_capture_idx]:
+            if renderer is not None and next_capture_idx < len(capture_times) and data.time >= capture_times[next_capture_idx]:
                 renderer.update_scene(data, camera="overview")
                 frames.append(renderer.render().copy())
                 next_capture_idx += 1
@@ -69,16 +78,21 @@ def run_falling_box(duration_sec: float = 1.5) -> tuple[np.ndarray, np.ndarray, 
             # TODO 4: 调用 mujoco.mj_step(model, data) 让物理世界往前走一步
             # （注意：如果忘了调用 mj_step，data.time 不会增加，循环会一直卡住！）
             raise NotImplementedError("请完成 TODO 4：调用 mujoco.mj_step(model, data)")
+    finally:
+        if renderer is not None:
+            renderer.close()
 
     return np.array(times), np.array(z_heights), frames
 
 
 def main() -> None:
     times, z_heights, frames = run_falling_box()
-    out_path = Path(__file__).resolve().parent.parent / "outputs" / "01_starter_frames.png"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(np.concatenate(frames, axis=1)).save(out_path)
-    print(f"运行完成！初始高度 {z_heights[0]:.3f}m -> 最终高度 {z_heights[-1]:.3f}m，已保存至 {out_path}")
+    print(f"运行完成！初始高度 {z_heights[0]:.3f}m -> 最终高度 {z_heights[-1]:.3f}m")
+    if frames:
+        out_path = Path(__file__).resolve().parent.parent / "outputs" / "01_starter_frames.png"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(np.concatenate(frames, axis=1)).save(out_path)
+        print(f"三格连环画已保存至 {out_path}")
 
 
 if __name__ == "__main__":

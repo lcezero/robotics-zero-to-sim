@@ -6,8 +6,11 @@ import math
 import os
 import sys
 
+from pathlib import Path
+
 if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("MUJOCO_GL"):
-    os.environ["MUJOCO_GL"] = "egl"
+    _has_gpu = Path("/dev/nvidia0").exists() or Path("/dev/nvidiactl").exists()
+    os.environ["MUJOCO_GL"] = "egl" if _has_gpu else "osmesa"
 
 import mujoco
 import numpy as np

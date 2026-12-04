@@ -11,8 +11,8 @@
 打开服务器终端，依次执行下面 4 行命令：
 
 ```bash
-# 1. 下载本仓库（体积 < 2 MB）
-git clone https://github.com/lcezero/robotics-zero-to-sim.git
+# 1. 下载本仓库（体积 < 1 MB；国内算力自由服务器推荐加 gh-proxy.org 加速）
+git clone https://gh-proxy.org/https://github.com/lcezero/robotics-zero-to-sim.git
 cd robotics-zero-to-sim
 
 # 2. 创建独立隔离的 MuJoCo 虚拟环境（不会碰系统的 Isaac Lab / ROS 2）
@@ -23,7 +23,7 @@ source .venv_mujoco/bin/activate
 ```
 
 > **提示**：以后每次重开终端，只需要进目录执行 `source .venv_mujoco/bin/activate` 即可。
-> 如果服务器没有连图形桌面（纯 SSH），在运行 MuJoCo 渲染前执行一次 `export MUJOCO_GL=egl`（我们的脚本已自动帮你处理）。
+> 脚本会自动适配**有卡 4090（`egl`）**和**无卡 CPU 模式（`osmesa` / 自动降级画曲线）**，两种模式都能直接跑通！
 
 ---
 

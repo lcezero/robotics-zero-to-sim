@@ -10,7 +10,8 @@ import time
 from pathlib import Path
 
 if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and not os.environ.get("MUJOCO_GL"):
-    os.environ["MUJOCO_GL"] = "egl"
+    _has_gpu = Path("/dev/nvidia0").exists() or Path("/dev/nvidiactl").exists()
+    os.environ["MUJOCO_GL"] = "egl" if _has_gpu else "osmesa"
 
 import matplotlib
 matplotlib.use("Agg")  # 兼容无头服务器保存图片
@@ -96,9 +97,12 @@ def run_pendulum_pd(
 
     final_rgb = None
     if capture_final_image:
-        with mujoco.Renderer(model, height=360, width=480) as renderer:
-            renderer.update_scene(data, camera="front")
-            final_rgb = renderer.render().copy()
+        try:
+            with mujoco.Renderer(model, height=360, width=480) as renderer:
+                renderer.update_scene(data, camera="front")
+                final_rgb = renderer.render().copy()
+        except Exception as exc:
+            print(f"[提示] 3D 终态截图暂不可用（{exc}），仍会正常输出三组对比曲线图。")
 
     return {
         "times": np.array(times),
